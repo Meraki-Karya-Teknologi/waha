@@ -34,6 +34,7 @@ import {
 } from '@waha/core/engines/webjs/WPage';
 import { WAMimeType } from '@waha/core/media/WAMimeType';
 import { detectMimetype } from '@waha/utils/files';
+import { fetchFile } from '@waha/utils/fetch';
 import { NotImplementedByEngineError } from '@waha/core/exceptions';
 import {
   IMediaEngineProcessor,
@@ -231,6 +232,9 @@ import { parseMentionAllMode } from '@waha/core/utils/mentions.all.plan';
 import { IsChrome } from '@waha/version';
 
 import { Activity } from '@waha/core/abc/session.hooks.activity';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const mimeTypes = require('mime-types');
 
 export interface WebJSConfig {
   webVersion?: string;
@@ -869,11 +873,21 @@ export class WhatsappSessionWebJSCore extends WhatsappSession {
     file: BinaryFile | RemoteFile,
   ): Promise<MessageMedia> {
     if ('url' in file) {
-      const mediaOptions = { unsafeMime: true };
-      const media = await MessageMedia.fromUrl(file.url, mediaOptions);
-      media.mimetype = file.mimetype || media.mimetype;
-      media.filename = file.filename || media.filename;
-      return media;
+      // Meraki patch (SSRF): MessageMedia.fromUrl downloads without any address
+      // check, so download through the guarded fetchFile and mirror its naming.
+      const res = await fetchFile(file.url, {
+        accept: 'image/* video/* text/* audio/*',
+      });
+      const pathname = new URL(file.url).pathname;
+      const dispositionName = res.disposition?.match(
+        /(?<=filename=")(.*)(?=")/,
+      )?.[0];
+      return new MessageMedia(
+        file.mimetype || mimeTypes.lookup(pathname) || res.mimetype,
+        res.buffer.toString('base64'),
+        file.filename || dispositionName || pathname.split('/').pop() || 'file',
+        res.length,
+      );
     }
     return new MessageMedia(file.mimetype, file.data, file.filename);
   }
